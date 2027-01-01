@@ -5,32 +5,31 @@ namespace BagarIo;
 
 class GameManager
 {
-    private readonly Dictionary<IWebSocketConnection, GameObject> ClientsList = new();
-    private List<GameObject> GameObjects = new();
-    private readonly int GameObjectNumber = 2000;
-    private readonly int MapHeight = 4000;
-    private readonly int MapWidth = 4000;
+    private const int GameObjectNumber = 2000;
+    private const int MapHeight = 4000;
+    private const int MapWidth = 4000;
+    private const float PlayerSpeed = 600f;
+    private const float InitialRadius = 20f;
 
-    private readonly Random rand = new();
+    private readonly object _lock = new();
+    private readonly Dictionary<IWebSocketConnection, Player> _players = new();
+    private readonly List<GameObject> _gameObjects = new();
+    private readonly Random _rand = new();
+    private int _nextPlayerId = 1;
 
     public GameManager()
     {
-        InitializeGameObjects();
-    }
-
-    private void InitializeGameObjects()
-    {
         for (int i = 0; i < GameObjectNumber; i++)
         {
-            GameObjects.Add(
+            _gameObjects.Add(
                 new GameObject
                 {
-                    R = rand.Next(256),
-                    G = rand.Next(256),
-                    B = rand.Next(256),
-                    A = rand.Next(256),
-                    PosX = rand.Next(MapWidth),
-                    PosY = rand.Next(MapHeight),
+                    R = _rand.Next(256),
+                    G = _rand.Next(256),
+                    B = _rand.Next(256),
+                    A = _rand.Next(256),
+                    PosX = _rand.Next(MapWidth),
+                    PosY = _rand.Next(MapHeight),
                     Radius = 10,
                     Type = GameObjectType.Default,
                 }
@@ -38,72 +37,109 @@ class GameManager
         }
     }
 
-    private bool IsPointInCircle(GameObject point, GameObject circle)
-    {
-        float dx = point.PosX - circle.PosX;
-        float dy = point.PosY - circle.PosY;
-        return dx * dx + dy * dy <= circle.Radius * circle.Radius;
-    }
-
-    public void UpdateGameData()
-    {
-        foreach (var obj in GameObjects.ToList())
-        {
-            foreach (var player in ClientsList.Values)
-            {
-                if (IsPointInCircle(obj, player))
-                {
-                    GameObjects.Remove(obj);
-                    player.Radius += obj.Radius / 10;
-                }
-            }
-        }
-    }
-
     public void AddNewClient(IWebSocketConnection socket)
     {
-        if (!ClientsList.ContainsKey(socket))
+        lock (_lock)
         {
-            GameObject newPlayer = new()
+            if (_players.ContainsKey(socket))
+                return;
+
+            Player player = new()
             {
-                PosX = rand.Next(MapWidth),
-                PosY = rand.Next(MapHeight),
-                Radius = 20,
-                Type = GameObjectType.Player,
-                Id = ClientsList.Count + 1,
+                Id = _nextPlayerId++,
+                X = _rand.Next(MapWidth),
+                Y = _rand.Next(MapHeight),
+                Radius = InitialRadius,
+                R = _rand.Next(256),
+                G = _rand.Next(256),
+                B = _rand.Next(256),
             };
+            _players[socket] = player;
 
-            ClientsList[socket] = newPlayer;
-
-            socket.Send(
-                JsonSerializer.Serialize(
-                    new ConnectResponse(newPlayer.Id ?? 0, MapWidth, MapHeight)
-                )
+            Send(
+                socket,
+                player,
+                JsonSerializer.Serialize(new ConnectResponse(player.Id, MapWidth, MapHeight))
             );
         }
     }
 
     public void RemoveClient(IWebSocketConnection socket)
     {
-        ClientsList.Remove(socket);
+        lock (_lock)
+            _players.Remove(socket);
     }
 
-    public void SendClientsGameData()
+    public void SetInput(IWebSocketConnection socket, PlayerInput input)
     {
-        var gameData = ClientsList.Values.Concat(GameObjects).ToList();
-        var result = JsonSerializer.Serialize(gameData);
-
-        foreach (var client in ClientsList.Keys)
+        lock (_lock)
         {
-            client.Send(result);
+            if (!_players.TryGetValue(socket, out var player))
+                return;
+            player.DirX = Math.Clamp(input.DirX, -1f, 1f);
+            player.DirY = Math.Clamp(input.DirY, -1f, 1f);
         }
     }
 
-    public void UpdateClientList(IWebSocketConnection socket, GameObject? player)
+    public void Tick(float deltaTime)
     {
-        if (player == null)
-            return;
-        if (ClientsList.TryGetValue(socket, out var existingClient))
-            ClientsList[socket] = player;
+        List<KeyValuePair<IWebSocketConnection, Player>> clients;
+        List<GameObject> gameData;
+
+        lock (_lock)
+        {
+            if (_players.Count == 0)
+                return;
+
+            MovePlayers(deltaTime);
+            EatGameObjects();
+
+            clients = _players.ToList();
+            gameData = _players.Values.Select(p => p.ToGameObject()).Concat(_gameObjects).ToList();
+        }
+
+        string message = JsonSerializer.Serialize(gameData);
+        foreach (var (socket, player) in clients)
+        {
+            if (player.LastSend.IsCompleted)
+                Send(socket, player, message);
+        }
+    }
+
+    private void MovePlayers(float deltaTime)
+    {
+        foreach (var player in _players.Values)
+        {
+            player.X = Math.Clamp(player.X + player.DirX * PlayerSpeed * deltaTime, 0, MapWidth);
+            player.Y = Math.Clamp(player.Y + player.DirY * PlayerSpeed * deltaTime, 0, MapHeight);
+        }
+    }
+
+    private void EatGameObjects()
+    {
+        _gameObjects.RemoveAll(obj =>
+        {
+            foreach (var player in _players.Values)
+            {
+                if (player.Contains(obj))
+                {
+                    player.Radius += obj.Radius / 10;
+                    return true;
+                }
+            }
+            return false;
+        });
+    }
+
+    private static void Send(IWebSocketConnection socket, Player player, string message)
+    {
+        try
+        {
+            player.LastSend = socket.Send(message);
+        }
+        catch (Exception e)
+        {
+            Console.WriteLine($"Failed to send to player {player.Id}: {e.Message}");
+        }
     }
 }

@@ -9,5 +9,6 @@ class Program
 
         Console.WriteLine("Press Enter to stop the server.");
         Console.ReadLine();
+        server.Stop();
     }
 }

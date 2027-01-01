@@ -51,9 +51,9 @@ class WebSocketClient
         }
     }
 
-    public async Task SendPlayerData(GameObject data)
+    public async Task SendPlayerInput(PlayerInput input)
     {
-        string jsonData = JsonSerializer.Serialize(data);
+        string jsonData = JsonSerializer.Serialize(input);
         await _ws.SendAsync(
             new ArraySegment<byte>(Encoding.UTF8.GetBytes(jsonData)),
             WebSocketMessageType.Text,
@@ -62,7 +62,7 @@ class WebSocketClient
         );
     }
 
-    public async Task GetMapData(List<GameObject> mapData, Player player)
+    public async Task GetMapData(List<GameObject> mapData)
     {
         var buffer = new ArraySegment<byte>(new byte[4096]);
         var memoryStream = new MemoryStream();
@@ -91,14 +91,6 @@ class WebSocketClient
                     {
                         mapData.Clear();
                         mapData.AddRange(data);
-                    }
-                    foreach (var obj in data)
-                    {
-                        if (obj.Id == player.Id)
-                        {
-                            player.Radius = obj.Radius;
-                            break;
-                        }
                     }
                 }
             }

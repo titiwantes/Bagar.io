@@ -10,7 +10,6 @@ class GameManager
     static int MapWidth;
     static int MapHeight;
     static readonly int GridSize = 50;
-    static Vector2 mousePosition;
     static Player User = new();
     static Camera2D camera = new()
     {
@@ -22,19 +21,25 @@ class GameManager
     static readonly BagarIo.WebSocketClient Client = new(new Uri("ws://localhost:8181"));
     static List<GameObject> MapData = [];
 
-    static void HandleMousePosition()
+    static PlayerInput GetPlayerInput()
     {
-        mousePosition = Raylib.GetMousePosition();
-        camera.Target.X = Math.Clamp(
-            camera.Target.X + (mousePosition.X - (ScreenWidth / 2)) * 10 / (ScreenWidth / 2),
-            0,
-            MapWidth
-        );
-        camera.Target.Y = Math.Clamp(
-            camera.Target.Y + (mousePosition.Y - (ScreenHeight / 2)) * 10 / (ScreenHeight / 2),
-            0,
-            MapHeight
-        );
+        Vector2 mousePosition = Raylib.GetMousePosition();
+        return new PlayerInput
+        {
+            DirX = Math.Clamp((mousePosition.X - ScreenWidth / 2) / (ScreenWidth / 2), -1f, 1f),
+            DirY = Math.Clamp((mousePosition.Y - ScreenHeight / 2) / (ScreenHeight / 2), -1f, 1f),
+        };
+    }
+
+    static void UpdateUser()
+    {
+        lock (MapData)
+        {
+            var state = MapData.Find(obj => obj.Id == User.Id);
+            if (state != null)
+                User.Update(state, Raylib.GetFrameTime());
+        }
+        camera.Target = User.Position;
     }
 
     static void DisplayMap()
@@ -57,6 +62,8 @@ class GameManager
         {
             foreach (var obj in MapData)
             {
+                if (obj.Id == User.Id)
+                    continue;
                 Raylib_cs.Color c = new((byte)obj.R, (byte)obj.G, (byte)obj.B, (byte)obj.A);
                 Raylib.DrawCircle(obj.PosX, obj.PosY, obj.Radius, c);
             }
@@ -69,25 +76,23 @@ class GameManager
         if (response == null)
             Environment.Exit(1);
         User.Id = response.Id;
-        User.Radius = 50;
         MapHeight = response.MapHeight;
         MapWidth = response.MapWidth;
 
         Raylib.InitWindow(ScreenWidth, ScreenHeight, "Bagar.io");
         Raylib.SetTargetFPS(60);
 
-        _ = Task.Run(() => Client.GetMapData(MapData, User));
+        _ = Task.Run(() => Client.GetMapData(MapData));
 
         while (!Raylib.WindowShouldClose())
         {
+            UpdateUser();
             Raylib.BeginDrawing();
             Raylib.BeginMode2D(camera);
             DisplayMap();
             DisplayMapData();
-            User.Move(camera.Target, mousePosition, ScreenWidth, ScreenHeight);
             User.Display();
-            HandleMousePosition();
-            await Client.SendPlayerData(User.GetPlayerData());
+            await Client.SendPlayerInput(GetPlayerInput());
             Raylib.EndMode2D();
             Raylib.EndDrawing();
         }
