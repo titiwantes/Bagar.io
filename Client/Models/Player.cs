@@ -5,41 +5,23 @@ using Raylib_cs;
 
 class Player
 {
+    private const float SmoothingSpeed = 20f;
+
     public int Id { get; set; }
-    public float Radius { get; set; }
-    private readonly Random rand = new();
+    public Vector2 Position { get; private set; }
+    private float radius;
     private Raylib_cs.Color color;
-    private Vector2 Position;
+    private bool hasState;
 
-    public Player()
+    public void Display() => Raylib.DrawCircleV(Position, radius, color);
+
+    public void Update(GameObject state, float deltaTime)
     {
-        color = new(
-            (byte)(rand.Next() % 255),
-            (byte)(rand.Next() % 255),
-            (byte)(rand.Next() % 255)
-        );
-        Id = rand.Next();
+        Vector2 target = new(state.PosX, state.PosY);
+        float amount = hasState ? 1f - MathF.Exp(-SmoothingSpeed * deltaTime) : 1f;
+        Position = Vector2.Lerp(Position, target, amount);
+        radius = state.Radius;
+        color = new((byte)state.R, (byte)state.G, (byte)state.B, (byte)state.A);
+        hasState = true;
     }
-
-    public void Display() => Raylib.DrawCircleV(Position, Radius, color);
-
-    public void Move(Vector2 position, Vector2 mousePosition, int screenWidth, int screenHeight)
-    {
-        Position.X = (mousePosition.X - (screenWidth / 2)) * 10 / (screenWidth / 2) + position.X;
-        Position.Y = (mousePosition.Y - (screenHeight / 2)) * 10 / (screenHeight / 2) + position.Y;
-    }
-
-    public GameObject GetPlayerData() =>
-        new GameObject
-        {
-            Id = Id,
-            PosX = (int)Position.X,
-            PosY = (int)Position.Y,
-            Radius = Radius,
-            R = color.R,
-            G = color.G,
-            B = color.B,
-            A = color.A,
-            Type = GameObjectType.Player,
-        };
 }
