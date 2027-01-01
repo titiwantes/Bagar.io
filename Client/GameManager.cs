@@ -19,7 +19,7 @@ class GameManager
         Zoom = 1.0f,
     };
     static readonly BagarIo.WebSocketClient Client = new(new Uri("ws://localhost:8181"));
-    static List<GameObject> MapData = [];
+    static readonly MapState Map = new();
 
     static PlayerInput GetPlayerInput()
     {
@@ -33,9 +33,9 @@ class GameManager
 
     static void UpdateUser()
     {
-        lock (MapData)
+        lock (Map)
         {
-            var state = MapData.Find(obj => obj.Id == User.Id);
+            var state = Map.Players.Find(obj => obj.Id == User.Id);
             if (state != null)
                 User.Update(state, Raylib.GetFrameTime());
         }
@@ -58,16 +58,22 @@ class GameManager
 
     static void DisplayMapData()
     {
-        lock (MapData)
+        lock (Map)
         {
-            foreach (var obj in MapData)
+            foreach (var obj in Map.Objects.Values)
+                DisplayObject(obj);
+            foreach (var player in Map.Players)
             {
-                if (obj.Id == User.Id)
-                    continue;
-                Raylib_cs.Color c = new((byte)obj.R, (byte)obj.G, (byte)obj.B, (byte)obj.A);
-                Raylib.DrawCircle(obj.PosX, obj.PosY, obj.Radius, c);
+                if (player.Id != User.Id)
+                    DisplayObject(player);
             }
         }
+    }
+
+    static void DisplayObject(GameObject obj)
+    {
+        Raylib_cs.Color c = new((byte)obj.R, (byte)obj.G, (byte)obj.B, (byte)obj.A);
+        Raylib.DrawCircle(obj.PosX, obj.PosY, obj.Radius, c);
     }
 
     public static async Task Run()
@@ -82,7 +88,7 @@ class GameManager
         Raylib.InitWindow(ScreenWidth, ScreenHeight, "Bagar.io");
         Raylib.SetTargetFPS(60);
 
-        _ = Task.Run(() => Client.GetMapData(MapData));
+        _ = Task.Run(() => Client.GetMapData(Map));
 
         while (!Raylib.WindowShouldClose())
         {

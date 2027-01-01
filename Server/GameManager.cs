@@ -8,6 +8,9 @@ class GameManager
     private const int GameObjectNumber = 2000;
     private const int MapHeight = 4000;
     private const int MapWidth = 4000;
+    private const float ViewMargin = 200f;
+    private const float ViewWidth = 1280f + ViewMargin;
+    private const float ViewHeight = 720f + ViewMargin;
     private const float PlayerSpeed = 600f;
     private const float InitialRadius = 20f;
 
@@ -24,6 +27,7 @@ class GameManager
             _gameObjects.Add(
                 new GameObject
                 {
+                    Id = i,
                     R = _rand.Next(256),
                     G = _rand.Next(256),
                     B = _rand.Next(256),
@@ -83,8 +87,7 @@ class GameManager
 
     public void Tick(float deltaTime)
     {
-        List<KeyValuePair<IWebSocketConnection, Player>> clients;
-        List<GameObject> gameData;
+        List<(IWebSocketConnection Socket, Player Player, GameUpdate Update)> updates = new();
 
         lock (_lock)
         {
@@ -94,16 +97,39 @@ class GameManager
             MovePlayers(deltaTime);
             EatGameObjects();
 
-            clients = _players.ToList();
-            gameData = _players.Values.Select(p => p.ToGameObject()).Concat(_gameObjects).ToList();
+            var players = _players.Values.Select(p => p.ToGameObject()).ToList();
+            foreach (var (socket, player) in _players)
+            {
+                if (player.LastSend.IsCompleted)
+                    updates.Add((socket, player, CreateUpdate(player, players)));
+            }
         }
 
-        string message = JsonSerializer.Serialize(gameData);
-        foreach (var (socket, player) in clients)
+        foreach (var (socket, player, update) in updates)
+            Send(socket, player, JsonSerializer.Serialize(update));
+    }
+
+    private GameUpdate CreateUpdate(Player player, List<GameObject> players)
+    {
+        List<GameObject> added = new();
+        HashSet<int> removed = new(player.KnownObjectIds);
+
+        foreach (var obj in _gameObjects)
         {
-            if (player.LastSend.IsCompleted)
-                Send(socket, player, message);
+            if (obj.Id is not int id || !player.Sees(obj, ViewWidth, ViewHeight))
+                continue;
+            removed.Remove(id);
+            if (player.KnownObjectIds.Add(id))
+                added.Add(obj);
         }
+        player.KnownObjectIds.ExceptWith(removed);
+
+        return new GameUpdate
+        {
+            Players = players.Where(p => player.Sees(p, ViewWidth, ViewHeight)).ToList(),
+            AddedObjects = added,
+            RemovedObjectIds = removed.ToList(),
+        };
     }
 
     private void MovePlayers(float deltaTime)
