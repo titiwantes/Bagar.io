@@ -62,7 +62,7 @@ class WebSocketClient
         );
     }
 
-    public async Task GetMapData(List<GameObject> mapData)
+    public async Task GetMapData(MapState mapState)
     {
         var buffer = new ArraySegment<byte>(new byte[4096]);
         var memoryStream = new MemoryStream();
@@ -84,14 +84,11 @@ class WebSocketClient
                 string jsonMessage = Encoding.UTF8.GetString(memoryStream.ToArray());
                 memoryStream.SetLength(0);
 
-                var data = JsonSerializer.Deserialize<List<GameObject>>(jsonMessage);
-                if (data != null)
+                var update = JsonSerializer.Deserialize<GameUpdate>(jsonMessage);
+                if (update != null)
                 {
-                    lock (mapData)
-                    {
-                        mapData.Clear();
-                        mapData.AddRange(data);
-                    }
+                    lock (mapState)
+                        mapState.Apply(update);
                 }
             }
             catch (Exception e)
