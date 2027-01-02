@@ -2,8 +2,8 @@
 
 class Program
 {
-    static async Task Main()
+    static void Main()
     {
-        await GameManager.Run();
+        GameManager.Run();
     }
 }

@@ -20,6 +20,7 @@ class GameManager
     };
     static readonly BagarIo.WebSocketClient Client = new(new Uri("ws://localhost:8181"));
     static readonly MapState Map = new();
+    static volatile PlayerInput Input = new();
 
     static PlayerInput GetPlayerInput()
     {
@@ -76,9 +77,19 @@ class GameManager
         Raylib.DrawCircle(obj.PosX, obj.PosY, obj.Radius, c);
     }
 
-    public static async Task Run()
+    static void DisplayDisconnected()
     {
-        ConnectResponse? response = await Client.ConnectServer();
+        const string text = "Connection to the server lost";
+        const int fontSize = 40;
+        int x = (ScreenWidth - Raylib.MeasureText(text, fontSize)) / 2;
+        int y = (ScreenHeight - fontSize) / 2;
+        Raylib.DrawRectangle(0, y - fontSize, ScreenWidth, fontSize * 3, new Raylib_cs.Color((byte)0, (byte)0, (byte)0, (byte)200));
+        Raylib.DrawText(text, x, y, fontSize, Raylib_cs.Color.White);
+    }
+
+    public static void Run()
+    {
+        ConnectResponse? response = Client.ConnectServer().GetAwaiter().GetResult();
         if (response == null)
             Environment.Exit(1);
         User.Id = response.Id;
@@ -88,22 +99,29 @@ class GameManager
         Raylib.InitWindow(ScreenWidth, ScreenHeight, "Bagar.io");
         Raylib.SetTargetFPS(60);
 
-        _ = Task.Run(() => Client.GetMapData(Map));
+        using var stop = new CancellationTokenSource();
+        Task receiving = Task.Run(() => Client.GetMapData(Map));
+        Task sending = Task.Run(() => Client.SendPlayerInputs(() => Input, stop.Token));
 
         while (!Raylib.WindowShouldClose())
         {
+            Input = GetPlayerInput();
             UpdateUser();
             Raylib.BeginDrawing();
             Raylib.BeginMode2D(camera);
             DisplayMap();
             DisplayMapData();
             User.Display();
-            await Client.SendPlayerInput(GetPlayerInput());
             Raylib.EndMode2D();
+            if (!Client.IsConnected)
+                DisplayDisconnected();
             Raylib.EndDrawing();
         }
 
-        await Client.DisconnectServer();
         Raylib.CloseWindow();
+        stop.Cancel();
+        sending.Wait(TimeSpan.FromSeconds(1));
+        Client.DisconnectServer().GetAwaiter().GetResult();
+        receiving.Wait(TimeSpan.FromSeconds(1));
     }
 }

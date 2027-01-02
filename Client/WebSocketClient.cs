@@ -7,10 +7,21 @@ using BagarIo.Models;
 
 class WebSocketClient
 {
+    private const int InputsPerSecond = 30;
+    private static readonly TimeSpan ConnectionTimeout = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan CloseTimeout = TimeSpan.FromSeconds(2);
+
     private readonly ClientWebSocket _ws = new();
     private readonly Uri _serverUri;
 
-    public WebSocketClient(Uri serverUri) => _serverUri = serverUri;
+    public bool IsConnected => _ws.State == WebSocketState.Open;
+
+    public WebSocketClient(Uri serverUri)
+    {
+        _serverUri = serverUri;
+        _ws.Options.KeepAliveInterval = ConnectionTimeout;
+        _ws.Options.KeepAliveTimeout = ConnectionTimeout;
+    }
 
     public async Task<ConnectResponse?> ConnectServer()
     {
@@ -40,61 +51,72 @@ class WebSocketClient
 
     public async Task DisconnectServer()
     {
-        if (_ws.State == WebSocketState.Open)
+        if (!IsConnected)
+            return;
+
+        try
         {
-            await _ws.CloseAsync(
-                WebSocketCloseStatus.NormalClosure,
-                "Closing",
-                CancellationToken.None
-            );
+            using var timeout = new CancellationTokenSource(CloseTimeout);
+            await _ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "Closing", timeout.Token);
             Console.WriteLine("WebSocket closed.");
+        }
+        catch (Exception e) when (e is WebSocketException or OperationCanceledException)
+        {
+            Console.WriteLine($"Error while closing: {e.Message}");
         }
     }
 
-    public async Task SendPlayerInput(PlayerInput input)
+    public async Task SendPlayerInputs(Func<PlayerInput> getInput, CancellationToken stop)
     {
-        string jsonData = JsonSerializer.Serialize(input);
-        await _ws.SendAsync(
-            new ArraySegment<byte>(Encoding.UTF8.GetBytes(jsonData)),
-            WebSocketMessageType.Text,
-            true,
-            CancellationToken.None
-        );
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1.0 / InputsPerSecond));
+
+        try
+        {
+            while (IsConnected && await timer.WaitForNextTickAsync(stop))
+            {
+                byte[] data = JsonSerializer.SerializeToUtf8Bytes(getInput());
+                await _ws.SendAsync(data, WebSocketMessageType.Text, true, CancellationToken.None);
+            }
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        catch (Exception e)
+        {
+            Console.WriteLine($"Error while sending input: {e.Message}");
+            _ws.Abort();
+        }
     }
 
     public async Task GetMapData(MapState mapState)
     {
-        var buffer = new ArraySegment<byte>(new byte[4096]);
-        var memoryStream = new MemoryStream();
+        var buffer = new byte[4096];
+        using var memoryStream = new MemoryStream();
 
-        while (_ws.State == WebSocketState.Open)
+        try
         {
-            try
+            while (IsConnected)
             {
+                memoryStream.SetLength(0);
                 WebSocketReceiveResult result;
                 do
                 {
                     result = await _ws.ReceiveAsync(buffer, CancellationToken.None);
-                    if (buffer.Array != null)
-                    {
-                        memoryStream.Write(buffer.Array, buffer.Offset, result.Count);
-                    }
+                    if (result.MessageType == WebSocketMessageType.Close)
+                        return;
+                    memoryStream.Write(buffer, 0, result.Count);
                 } while (!result.EndOfMessage);
 
-                string jsonMessage = Encoding.UTF8.GetString(memoryStream.ToArray());
-                memoryStream.SetLength(0);
-
-                var update = JsonSerializer.Deserialize<GameUpdate>(jsonMessage);
+                var update = JsonSerializer.Deserialize<GameUpdate>(memoryStream.ToArray());
                 if (update != null)
                 {
                     lock (mapState)
                         mapState.Apply(update);
                 }
             }
-            catch (Exception e)
-            {
-                Console.WriteLine($"Error while getting map data {e}");
-            }
+        }
+        catch (Exception e)
+        {
+            Console.WriteLine($"Error while getting map data: {e.Message}");
+            _ws.Abort();
         }
     }
 }
