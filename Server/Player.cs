@@ -15,12 +15,15 @@ class Player
     public HashSet<int> KnownObjectIds { get; } = new();
     public Task LastSend { get; set; } = Task.CompletedTask;
 
-    public bool Contains(GameObject obj)
+    public bool Contains(float x, float y)
     {
-        float dx = obj.PosX - X;
-        float dy = obj.PosY - Y;
+        float dx = x - X;
+        float dy = y - Y;
         return dx * dx + dy * dy <= Radius * Radius;
     }
+
+    public bool CanEat(Player other, float sizeRatio) =>
+        Radius >= other.Radius * sizeRatio && Contains(other.X, other.Y);
 
     public bool Sees(GameObject obj, float viewWidth, float viewHeight) =>
         Math.Abs(obj.PosX - X) <= viewWidth / 2 + obj.Radius
