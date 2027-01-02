@@ -13,6 +13,8 @@ class GameManager
     private const float ViewHeight = 720f + ViewMargin;
     private const float PlayerSpeed = 600f;
     private const float InitialRadius = 20f;
+    private const float EatSizeRatio = 1.1f;
+    private const int MaxSpawnAttempts = 20;
 
     private readonly object _lock = new();
     private readonly Dictionary<IWebSocketConnection, Player> _players = new();
@@ -51,13 +53,11 @@ class GameManager
             Player player = new()
             {
                 Id = _nextPlayerId++,
-                X = _rand.Next(MapWidth),
-                Y = _rand.Next(MapHeight),
-                Radius = InitialRadius,
                 R = _rand.Next(256),
                 G = _rand.Next(256),
                 B = _rand.Next(256),
             };
+            Spawn(player);
             _players[socket] = player;
 
             Send(
@@ -96,6 +96,7 @@ class GameManager
 
             MovePlayers(deltaTime);
             EatGameObjects();
+            EatPlayers();
 
             var players = _players.Values.Select(p => p.ToGameObject()).ToList();
             foreach (var (socket, player) in _players)
@@ -147,7 +148,7 @@ class GameManager
         {
             foreach (var player in _players.Values)
             {
-                if (player.Contains(obj))
+                if (player.Contains(obj.PosX, obj.PosY))
                 {
                     player.Radius += obj.Radius / 10;
                     return true;
@@ -155,6 +156,44 @@ class GameManager
             }
             return false;
         });
+    }
+
+    private void EatPlayers()
+    {
+        var players = _players.Values.OrderByDescending(p => p.Radius).ToList();
+        HashSet<Player> eaten = new();
+
+        foreach (var eater in players)
+        {
+            if (eaten.Contains(eater))
+                continue;
+            foreach (var target in players)
+            {
+                if (target == eater || eaten.Contains(target))
+                    continue;
+                if (!eater.CanEat(target, EatSizeRatio))
+                    continue;
+                eater.Radius = MathF.Sqrt(
+                    eater.Radius * eater.Radius + target.Radius * target.Radius
+                );
+                eaten.Add(target);
+            }
+        }
+
+        foreach (var player in eaten)
+            Spawn(player);
+    }
+
+    private void Spawn(Player player)
+    {
+        player.Radius = InitialRadius;
+        for (int i = 0; i < MaxSpawnAttempts; i++)
+        {
+            player.X = _rand.Next(MapWidth);
+            player.Y = _rand.Next(MapHeight);
+            if (!_players.Values.Any(p => p != player && p.Contains(player.X, player.Y)))
+                return;
+        }
     }
 
     private static void Send(IWebSocketConnection socket, Player player, string message)

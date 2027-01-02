@@ -63,9 +63,11 @@ class GameManager
         {
             foreach (var obj in Map.Objects.Values)
                 DisplayObject(obj);
-            foreach (var player in Map.Players)
+            foreach (var player in Map.Players.OrderBy(p => p.Radius))
             {
-                if (player.Id != User.Id)
+                if (player.Id == User.Id)
+                    User.Display();
+                else
                     DisplayObject(player);
             }
         }
@@ -111,7 +113,6 @@ class GameManager
             Raylib.BeginMode2D(camera);
             DisplayMap();
             DisplayMapData();
-            User.Display();
             Raylib.EndMode2D();
             if (!Client.IsConnected)
                 DisplayDisconnected();
